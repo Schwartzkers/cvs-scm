@@ -59,7 +59,7 @@ export class CvsRepository implements QuickDiffProvider {
 
             
             for (const resource of resources) {
-                const status = await this.status(resource);
+                const status = await this.status_nolock(resource);
                 
                 if (status.length > 0) {
                     let sourceFile = new SourceFile(resource);
@@ -157,6 +157,16 @@ export class CvsRepository implements QuickDiffProvider {
         const cvsCmd = `cvs status ${file}`;
         return (await spawnCmd(cvsCmd, this.workspaceUri.fsPath)).output;
     }
+
+    // Get status of a specific file WITHOUT locking the repository
+    async status_nolock(uri: Uri): Promise<string> {
+        // need string file relative to the workspace root
+        let file = workspace.asRelativePath(uri, false);
+
+        const cvsCmd = `cvs -n status ${file}`;
+        return (await spawnCmd(cvsCmd, this.workspaceUri.fsPath)).output;
+    }
+
 
     async commit(message: string, changes: Uri[]): Promise<CmdResult> {
         // need sting of changed files relative to the workspace root
