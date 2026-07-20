@@ -58,12 +58,34 @@ export class CvsRepository implements QuickDiffProvider {
             });
 
             
-            for (const resource of resources) {
-                const status = await this.status(resource);
-                
-                if (status.length > 0) {
+            // Batch the `cvs status` calls instead of issuing one per file.
+            // On large repositories with many outdated files, one connection per
+            // file turns a scan into several minutes (and the burst of pserver
+            // connections can even trip inetd rate limiting). Grouping the files
+            // into a single `cvs status f1 f2 ...` per chunk brings it down to
+            // seconds. See issue #8.
+            const CHUNK_SIZE = 30; // keeps the command line well under the Windows 8 KB limit, even with long paths
+            for (let i = 0; i < resources.length; i += CHUNK_SIZE) {
+                const chunk = resources.slice(i, i + CHUNK_SIZE);
+                const files = chunk.map(uri => `"${workspace.asRelativePath(uri, false)}"`).join(' ');
+                const result = await spawnCmd(`cvs status ${files}`, this.workspaceUri.fsPath, this._configManager.getTimeoutValue());
+
+                // `cvs status` separates each file's block with a line of '='
+                for (const section of result.output.split(/={20,}/)) {
+                    if (!section.includes('Status:')) { continue; }
+
+                    // Map the section back to its Uri via the repository path on
+                    // the "Repository revision:" line (dropping a possible /Attic/
+                    // segment for files removed upstream). Slashes are normalised
+                    // because asRelativePath may return backslashes on Windows.
+                    const match = section.match(/Repository revision:\s+\S+\s+(\S+),v/);
+                    if (!match) { continue; }
+                    const repoFile = match[1].replace('/Attic/', '/');
+                    const resource = chunk.find(uri => repoFile.endsWith('/' + workspace.asRelativePath(uri, false).replace(/\\/g, '/')));
+                    if (!resource) { continue; }
+
                     let sourceFile = new SourceFile(resource);
-                    this.parseCvsStatusOutput(status, sourceFile);
+                    this.parseCvsStatusOutput(section, sourceFile);
 
                     // handle special case for locally deleted files
                     if (sourceFile.state === SourceFileState.checkout && sourceFile.workingRevision !== 'No') {
